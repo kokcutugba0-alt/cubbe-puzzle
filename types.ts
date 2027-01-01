@@ -60,3 +60,5 @@ export interface ScorePopup {
 }
 
 export type GameState = "MENU" | "PLAYING" | "SETTINGS" | "GAMEOVER" | "VICTORY";
+
+export type GameTheme = "SPACE" | "BLUE" | "GREEN" | "ORANGE" | "PURPLE" | "CYAN" | "MINT";
