@@ -69,30 +69,30 @@
               var link = document.createElement('link');
               link.id = 'cube-backup-css';
               link.rel = 'stylesheet';
-              link.href = './assets/backup/app.css?v=8';
+              link.href = './assets/backup/app.css?v=13';
               document.head.appendChild(link);
             }
             if (!document.getElementById('cube-backup-js')) {
               var script = document.createElement('script');
               script.id = 'cube-backup-js';
               script.type = 'module';
-              script.src = './assets/backup/app.js?v=8';
+              script.src = './assets/backup/app.js?v=13';
               script.onload = function () {
                 backupLoadedOk = true;
               };
               script.onerror = function () {
-                window.location.replace('./backup-app.html?v=8');
+                window.location.replace('./backup-app.html?v=13');
               };
               document.head.appendChild(script);
             }
           } catch (e) {
-            window.location.replace('./backup-app.html?v=8');
+            window.location.replace('./backup-app.html?v=13');
           }
 
           // Final silent safety net if inline backup injection stalls
           window.setTimeout(function () {
             if (!hasMountedGame() && !backupLoadedOk) {
-              window.location.replace('./backup-app.html?v=8');
+              window.location.replace('./backup-app.html?v=13');
             }
           }, 4000);
         }
