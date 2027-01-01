@@ -23,27 +23,15 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Dosya Yapisini Duzenle ve Derle
+      - name: Guncel Kodlari Derle
         run: |
           rm -f *"("* 2>/dev/null || true
-          mkdir -p src/components src/utils src/services src/types src/constants assets/images public/sounds public/videos
+          mkdir -p assets/images public/sounds public/videos
           cp -r public/* . 2>/dev/null || true
           cp -r public/assets/* assets/ 2>/dev/null || true
           cp -r public/assets/* assets/images/ 2>/dev/null || true
           find public -type f \( -name "*.png" -o -name "*.jpg" -o -name "*.jpeg" -o -name "*.webp" \) -exec cp -n {} assets/ \; 2>/dev/null || true
           find public -type f \( -name "*.png" -o -name "*.jpg" -o -name "*.jpeg" -o -name "*.webp" \) -exec cp -n {} assets/images/ \; 2>/dev/null || true
-          cp *.tsx src/ 2>/dev/null || true
-          cp *.tsx src/components/ 2>/dev/null || true
-          for f in *.ts; do
-            if [ "$f" != "vite.config.ts" ]; then
-              cp "$f" src/ 2>/dev/null || true
-              cp "$f" src/utils/ 2>/dev/null || true
-              cp "$f" src/services/ 2>/dev/null || true
-              cp "$f" src/types/ 2>/dev/null || true
-              cp "$f" src/constants/ 2>/dev/null || true
-            fi
-          done
-          cp *.css src/ 2>/dev/null || true
           node -e '
             const fs = require("fs");
             const path = require("path");
