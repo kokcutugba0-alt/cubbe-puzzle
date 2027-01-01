@@ -84,17 +84,19 @@ jobs:
           cp -r public/* dist/ 2>/dev/null || true
           cp -r assets/* dist/assets/ 2>/dev/null || true
 
-      - name: Android Projesine Cevir ve Performans Ayarla
+      - name: Android Projesine Cevir ve Tacli Ikonu Zorla Uygula
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
+          npm install @capacitor/core @capacitor/cli @capacitor/android
           npx cap init "Cube Puzzle" "com.cubepuzzle.game" --web-dir=dist
           npx cap add android
           sed -i 's/<application/<application android:hardwareAccelerated="true"/g' android/app/src/main/AndroidManifest.xml
-          mkdir -p assets
-          cp icon.png assets/icon.png 2>/dev/null || true
-          cp icon.jpg assets/icon.png 2>/dev/null || true
-          npx capacitor-assets generate --android || true
           npx cap sync android
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          for dir in android/app/src/main/res/mipmap-*; do
+            cp icon.png "$dir/ic_launcher.png"
+            cp icon.png "$dir/ic_launcher_round.png"
+            cp icon.png "$dir/ic_launcher_foreground.png"
+          done
 
       - name: Imzali Release APK Olustur
         run: |
