@@ -69,30 +69,30 @@
               var link = document.createElement('link');
               link.id = 'cube-backup-css';
               link.rel = 'stylesheet';
-              link.href = './assets/backup/app.css?v=13';
+              link.href = './assets/backup/app.css?v=15';
               document.head.appendChild(link);
             }
             if (!document.getElementById('cube-backup-js')) {
               var script = document.createElement('script');
               script.id = 'cube-backup-js';
               script.type = 'module';
-              script.src = './assets/backup/app.js?v=13';
+              script.src = './assets/backup/app.js?v=15';
               script.onload = function () {
                 backupLoadedOk = true;
               };
               script.onerror = function () {
-                window.location.replace('./backup-app.html?v=13');
+                window.location.replace('./backup-app.html?v=15');
               };
               document.head.appendChild(script);
             }
           } catch (e) {
-            window.location.replace('./backup-app.html?v=13');
+            window.location.replace('./backup-app.html?v=15');
           }
 
           // Final silent safety net if inline backup injection stalls
           window.setTimeout(function () {
             if (!hasMountedGame() && !backupLoadedOk) {
-              window.location.replace('./backup-app.html?v=13');
+              window.location.replace('./backup-app.html?v=15');
             }
           }, 4000);
         }
@@ -121,6 +121,9 @@
           navigator.serviceWorker
             .register('./sw.js', { scope: './' })
             .then(function (reg) {
+              if (reg && typeof reg.update === 'function') {
+                reg.update().catch(function () {});
+              }
               window.setTimeout(requestWarmBackup, 1600);
               if (reg && reg.installing) {
                 reg.installing.addEventListener('statechange', function () {
@@ -186,7 +189,10 @@
         }, 4200);
 
         try {
-          if (screen.orientation && typeof screen.orientation.lock === 'function') {
+          var ua = navigator.userAgent || '';
+          var isDesktop = /Windows NT|Win64|WOW64|Macintosh|CrOS|Linux x86_64|Linux i686|X11/i.test(ua) &&
+            !/Windows Phone|IEMobile|Android|iPhone|iPad|iPod/i.test(ua);
+          if (!isDesktop && screen.orientation && typeof screen.orientation.lock === 'function') {
             screen.orientation.lock('portrait-primary').catch(function () {
               screen.orientation.lock('portrait').catch(function () {});
             });
