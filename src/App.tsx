@@ -86,18 +86,53 @@ const createSunsetBlastTray = (): (BlockShape | null)[] => [
   },
 ];
 
-const detectTouchMobileOrTablet = (): boolean => {
+const isDesktopComputer = (): boolean => {
   if (typeof window === "undefined") return false;
   const ua = navigator.userAgent || "";
+  const platform = navigator.platform || "";
+  const isExplicitMobileUa =
+    /Windows Phone|IEMobile|Android|iPhone|iPad|iPod|BlackBerry|Opera Mini|Silk|Kindle/i.test(ua);
+  const isIpadOs = platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1;
+  // Windows masaüstü PC (dokunmatik ekranlı dizüstü dahil) her zaman dikey 450px + siyah kenarlık modunda açılır
+  if (
+    (/Windows NT|Win64|WOW64/i.test(ua) || /^Win(32|64)$/i.test(platform)) &&
+    !isExplicitMobileUa
+  ) {
+    return true;
+  }
+  // macOS (iPadOS hariç), ChromeOS veya masaüstü Linux PC
+  if (
+    !isExplicitMobileUa &&
+    !isIpadOs &&
+    (/Macintosh|CrOS|Linux x86_64|Linux i686|X11/i.test(ua) ||
+      /^(MacIntel|Linux x86_64|Linux i686|FreeBSD|OpenBSD)$/i.test(platform))
+  ) {
+    return true;
+  }
+  // Fare + hover kullanan masaüstü cihaz
+  const hasFineHover =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: fine)").matches &&
+    window.matchMedia("(hover: hover)").matches;
+  if (hasFineHover && !isExplicitMobileUa && !isIpadOs) {
+    return true;
+  }
+  if ((navigator.maxTouchPoints || 0) === 0 && window.innerWidth >= 900 && !isExplicitMobileUa && !isIpadOs) {
+    return true;
+  }
+  return false;
+};
+
+const detectTouchMobileOrTablet = (): boolean => {
+  if (typeof window === "undefined") return false;
+  if (isDesktopComputer()) return false;
+  const ua = navigator.userAgent || "";
+  const uaData = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData;
   const isIpadOs = navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1;
   const isMobileOrTabletUa =
-    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Tablet|Silk|Kindle/i.test(ua);
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Tablet|Silk|Kindle/i.test(ua) ||
+    uaData?.mobile === true;
   if (isMobileOrTabletUa || isIpadOs) return true;
-  // Masaüstü PC (Windows / macOS / Linux / ChromeOS) veya ince işaretçili fare her zaman dikey 450px önizleme modunda açılır
-  const isDesktopOs = /Windows NT|Macintosh|X11|CrOS|Linux x86_64/i.test(ua);
-  const hasFinePointer =
-    typeof window.matchMedia === "function" && window.matchMedia("(any-pointer: fine)").matches;
-  if (isDesktopOs || hasFinePointer) return false;
   const isCoarsePointer =
     typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
   const hasTouch = (navigator.maxTouchPoints || 0) > 0;
@@ -1359,12 +1394,16 @@ export default function App() {
   // Initialize Sound and Preferences
   useEffect(() => {
     try {
-    const savedMute = localStorage.getItem("block_blast_muted");
-    if (savedMute) {
+    const savedMute = localStorage.getItem("block_blast_muted") ?? localStorage.getItem("cube_puzzle_muted");
+    if (savedMute !== null) {
       const muted = savedMute === "true";
       setIsMuted(muted);
       audio.setMute(muted);
+    } else {
+      setIsMuted(audio.getMuted());
     }
+    const savedVol = audio.getVolume();
+    setSfxVolume(savedVol > 0 ? savedVol : 0.8);
     const savedVoice = localStorage.getItem("block_blast_voice");
     if (savedVoice !== null) {
       const voiceEnabled = savedVoice === "true";
@@ -1417,18 +1456,20 @@ export default function App() {
     }
     setShowDeviceSelection(false);
 
-    // Warm up Web Audio context on first interaction to eliminate initial audio lag
+    // Unlock Web Audio context on first user gesture across mouse, touch, and keyboard
     const handleWarmup = () => {
-      audio.playClick();
-      window.removeEventListener("pointerdown", handleWarmup);
-      window.removeEventListener("touchstart", handleWarmup);
+      audio.unlock();
     };
-    window.addEventListener("pointerdown", handleWarmup);
-    window.addEventListener("touchstart", handleWarmup);
+    window.addEventListener("pointerdown", handleWarmup, { passive: true });
+    window.addEventListener("mousedown", handleWarmup, { passive: true });
+    window.addEventListener("touchstart", handleWarmup, { passive: true });
+    window.addEventListener("keydown", handleWarmup, { passive: true });
 
     return () => {
       window.removeEventListener("pointerdown", handleWarmup);
+      window.removeEventListener("mousedown", handleWarmup);
       window.removeEventListener("touchstart", handleWarmup);
+      window.removeEventListener("keydown", handleWarmup);
     };
   }, []);
 
@@ -1482,7 +1523,7 @@ export default function App() {
     };
 
     const getCounterRotation = (): 0 | -90 | 90 => {
-      if (!isTouchMobileOrTablet()) return 0;
+      if (isDesktopComputer() || !isTouchMobileOrTablet()) return 0;
       const w = window.innerWidth;
       const h = window.innerHeight;
       if (w <= h) return 0;
@@ -4513,12 +4554,13 @@ export default function App() {
       : themeStyles[theme].frameBg
     : "bg-black";
 
+  const effectiveRotation: 0 | -90 | 90 = isFullScreenDevice ? landscapeRotation : 0;
   const logicalViewportW =
-    landscapeRotation !== 0 && rotatedViewportSize.h > 0
+    effectiveRotation !== 0 && rotatedViewportSize.h > 0
       ? rotatedViewportSize.h
       : rotatedViewportSize.w || (typeof window !== "undefined" ? window.innerWidth : 450);
   const logicalViewportH =
-    landscapeRotation !== 0 && rotatedViewportSize.w > 0
+    effectiveRotation !== 0 && rotatedViewportSize.w > 0
       ? rotatedViewportSize.w
       : rotatedViewportSize.h || (typeof window !== "undefined" ? window.innerHeight : 800);
   const useScaledFrame = isFullScreenDevice && uiScale !== 1 && logicalViewportW > 0 && logicalViewportH > 0;
@@ -4531,20 +4573,20 @@ export default function App() {
       onPointerUp={handleGlobalPointerUp}
       onPointerCancel={handleGlobalPointerUp}
       style={
-        landscapeRotation !== 0 && rotatedViewportSize.w > 0 && rotatedViewportSize.h > 0
+        effectiveRotation !== 0 && rotatedViewportSize.w > 0 && rotatedViewportSize.h > 0
           ? {
               position: "fixed",
               top: "50%",
               left: "50%",
               width: `${rotatedViewportSize.h}px`,
               height: `${rotatedViewportSize.w}px`,
-              transform: `translate(-50%, -50%) rotate(${landscapeRotation}deg)`,
+              transform: `translate(-50%, -50%) rotate(${effectiveRotation}deg)`,
               transformOrigin: "center center",
             }
           : undefined
       }
       className={
-        landscapeRotation !== 0
+        effectiveRotation !== 0
           ? `overflow-hidden ${fullScreenViewportBgClass} flex items-center justify-center font-sans`
           : `relative w-screen h-[100dvh] overflow-hidden ${fullScreenViewportBgClass} flex items-center justify-center font-sans`
       }

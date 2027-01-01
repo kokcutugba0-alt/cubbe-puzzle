@@ -69,6 +69,7 @@ class SoundManager {
   private videoBlastBuffers: (AudioBuffer | null)[] = new Array(11).fill(null);
   private preloadedAudioElements: (HTMLAudioElement | null)[] = new Array(11).fill(null);
   private hasPreloadedVideoSounds: boolean = false;
+  private isPreloadingVideoSounds: boolean = false;
   private boardSweepBuffer: AudioBuffer | null = null;
   private boardSweepAudioEl: HTMLAudioElement | null = null;
   private activeBoardSweepSource: AudioBufferSourceNode | null = null;
@@ -89,8 +90,11 @@ class SoundManager {
     if (!this.ctx) this.initContext();
     if (this.ctx) {
       fetch(resolveAssetUrl("/sounds/vid3_sweep_audio.mp3?v=2"))
-        .then((resp) => (resp.ok ? resp.arrayBuffer() : null))
-        .then((ab) => (ab && this.ctx ? this.ctx.decodeAudioData(ab) : null))
+        .then((resp) => {
+          const ct = (resp.headers.get("content-type") || "").toLowerCase();
+          return resp.ok && !ct.includes("text/html") ? resp.arrayBuffer() : null;
+        })
+        .then((ab) => (ab && ab.byteLength > 64 && this.ctx ? this.ctx.decodeAudioData(ab) : null))
         .then((buf) => {
           if (buf) this.vid3SweepBuffer = buf;
           else this.hasPreloadedVid3Sweep = false;
@@ -111,8 +115,16 @@ class SoundManager {
     if (!this.ctx) this.initContext();
     if (this.ctx) {
       fetch(resolveAssetUrl("/sounds/vid1_sweep_audio.wav?v=40"))
-        .then((resp) => (resp.ok ? resp.arrayBuffer() : null))
-        .then((ab) => (ab && this.ctx ? this.ctx.decodeAudioData(ab) : null))
+        .then((resp) => {
+          const ct = (resp.headers.get("content-type") || "").toLowerCase();
+          if (resp.ok && !ct.includes("text/html")) return resp;
+          return fetch(resolveAssetUrl("/sounds/vid1_sweep_audio.mp3?v=40"));
+        })
+        .then((resp) => {
+          const ct = (resp.headers.get("content-type") || "").toLowerCase();
+          return resp.ok && !ct.includes("text/html") ? resp.arrayBuffer() : null;
+        })
+        .then((ab) => (ab && ab.byteLength > 64 && this.ctx ? this.ctx.decodeAudioData(ab) : null))
         .then((buf) => {
           if (buf) this.boardSweepBuffer = buf;
           else this.hasPreloadedBoardSweep = false;
@@ -134,8 +146,8 @@ class SoundManager {
     if (!this.ctx) {
       this.initContext();
     }
-    if (this.hasPreloadedVideoSounds) return;
-    this.hasPreloadedVideoSounds = true;
+    if (this.hasPreloadedVideoSounds || this.isPreloadingVideoSounds) return;
+    this.isPreloadingVideoSounds = true;
 
     this.preloadBoardSweepSound();
 
@@ -146,11 +158,14 @@ class SoundManager {
     const fetchBuf = async (wavUrl: string, mp3Url: string): Promise<AudioBuffer | null> => {
       try {
         let resp = await fetch(wavUrl);
-        if (resp.status === 404) {
+        let ct = (resp.headers.get("content-type") || "").toLowerCase();
+        if (!resp.ok || ct.includes("text/html")) {
           resp = await fetch(mp3Url);
+          ct = (resp.headers.get("content-type") || "").toLowerCase();
         }
-        if (!resp.ok) return null;
+        if (!resp.ok || ct.includes("text/html")) return null;
         const ab = await resp.arrayBuffer();
+        if (!ab || ab.byteLength < 64) return null;
         if (!this.ctx) this.initContext();
         if (!this.ctx) return null;
         return await this.ctx.decodeAudioData(ab);
@@ -200,8 +215,14 @@ class SoundManager {
           await new Promise((r) => setTimeout(r, 80));
         }
       }
+      const loadedCount = Object.values(this.patternBuffers).filter(Boolean).length;
+      if (loadedCount > 0) {
+        this.hasPreloadedVideoSounds = true;
+      }
     } catch {
-      // ignore
+      // Allow retry on next user interaction if loading failed
+    } finally {
+      this.isPreloadingVideoSounds = false;
     }
   }
 
@@ -270,9 +291,12 @@ class SoundManager {
             this.volume = parsed;
           }
         }
-        const savedMute = localStorage.getItem("cube_puzzle_muted");
+        const savedMute = localStorage.getItem("block_blast_muted") ?? localStorage.getItem("cube_puzzle_muted");
         if (savedMute !== null) {
           this.isMuted = savedMute === "true";
+        }
+        if (this.volume <= 0 && !this.isMuted) {
+          this.volume = 0.8;
         }
         const savedPreset = localStorage.getItem("cube_puzzle_explosion_sound_preset") as ExplosionSoundPreset | null;
         if (savedPreset && savedPreset !== "marimba" && EXPLOSION_SOUND_PRESETS.some((p) => p.id === savedPreset)) {
@@ -284,9 +308,16 @@ class SoundManager {
         // ignore
       }
 
-      // Load audio buffers only after first user interaction to avoid initial request bursts
-      window.addEventListener("pointerdown", () => this.preloadVideoBlastSounds(), { once: true });
-      window.addEventListener("touchstart", () => this.preloadVideoBlastSounds(), { once: true });
+      // Unlock AudioContext and preload buffers on user interaction (persists until running)
+      const onGesture = () => {
+        if (this.ctx && this.ctx.state === "running" && this.hasPreloadedVideoSounds) return;
+        this.unlock();
+      };
+      window.addEventListener("pointerdown", onGesture, { passive: true });
+      window.addEventListener("mousedown", onGesture, { passive: true });
+      window.addEventListener("click", onGesture, { passive: true });
+      window.addEventListener("touchstart", onGesture, { passive: true });
+      window.addEventListener("keydown", onGesture, { passive: true });
 
       if ("speechSynthesis" in window) {
         const loadVoices = () => {
@@ -421,6 +452,25 @@ class SoundManager {
     }
   }
 
+  public unlock() {
+    if (typeof window === "undefined") return;
+    this.initContext();
+    if (this.ctx && this.ctx.state !== "running") {
+      this.ctx.resume().catch(() => {});
+      try {
+        // Silent 1-sample buffer wake-up for strict desktop/iframe autoplay policies
+        const silentBuf = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+        const src = this.ctx.createBufferSource();
+        src.buffer = silentBuf;
+        src.connect(this.ctx.destination);
+        src.start(0);
+      } catch {
+        // ignore
+      }
+    }
+    this.preloadVideoBlastSounds();
+  }
+
   private getMasterDestination(): AudioNode {
     this.initContext();
     if (this.masterGainNode) {
@@ -445,6 +495,7 @@ class SoundManager {
     }
     try {
       localStorage.setItem("cube_puzzle_muted", muted ? "true" : "false");
+      localStorage.setItem("block_blast_muted", muted ? "true" : "false");
     } catch {
       // ignore
     }
@@ -478,6 +529,7 @@ class SoundManager {
     try {
       localStorage.setItem("cube_puzzle_sfx_volume", this.volume.toString());
       localStorage.setItem("cube_puzzle_muted", this.isMuted ? "true" : "false");
+      localStorage.setItem("block_blast_muted", this.isMuted ? "true" : "false");
     } catch {
       // ignore
     }
@@ -731,45 +783,54 @@ class SoundManager {
 
   public playClick() {
     if (this.isMuted) return;
+    const trigger = () => {
+      try {
+        if (!this.ctx) return;
+        const time = this.ctx.currentTime;
+
+        // Higher pitched (inceltilmiş), perfectly crisp, clean & punchy UI click sound
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(980, time);
+        osc.frequency.exponentialRampToValueAtTime(480, time + 0.045);
+
+        gain.gain.setValueAtTime(0.58, time);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + 0.05);
+
+        osc.connect(gain);
+        gain.connect(this.getMasterDestination());
+
+        osc.start(time);
+        osc.stop(time + 0.055);
+
+        const snapOsc = this.ctx.createOscillator();
+        const snapGain = this.ctx.createGain();
+        snapOsc.type = "triangle";
+        snapOsc.frequency.setValueAtTime(2400, time);
+        snapOsc.frequency.exponentialRampToValueAtTime(1100, time + 0.012);
+
+        snapGain.gain.setValueAtTime(0.42, time);
+        snapGain.gain.exponentialRampToValueAtTime(0.001, time + 0.016);
+
+        snapOsc.connect(snapGain);
+        snapGain.connect(this.getMasterDestination());
+
+        snapOsc.start(time);
+        snapOsc.stop(time + 0.018);
+      } catch (e) {
+        console.warn("Audio failed", e);
+      }
+    };
     try {
       this.initContext();
       if (!this.ctx) return;
-
-      const time = this.ctx.currentTime;
-
-      // Higher pitched (inceltilmiş), perfectly crisp, clean & punchy UI click sound
-      // 1. High-frequency resonant click tone (980Hz -> 480Hz)
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(980, time);
-      osc.frequency.exponentialRampToValueAtTime(480, time + 0.045);
-
-      gain.gain.setValueAtTime(0.58, time);
-      gain.gain.exponentialRampToValueAtTime(0.001, time + 0.05);
-
-      osc.connect(gain);
-      gain.connect(this.getMasterDestination());
-
-      osc.start(time);
-      osc.stop(time + 0.055);
-
-      // 2. Crisp crystal click snap transient (2400Hz -> 1100Hz)
-      const snapOsc = this.ctx.createOscillator();
-      const snapGain = this.ctx.createGain();
-      snapOsc.type = "triangle";
-      snapOsc.frequency.setValueAtTime(2400, time);
-      snapOsc.frequency.exponentialRampToValueAtTime(1100, time + 0.012);
-
-      snapGain.gain.setValueAtTime(0.42, time);
-      snapGain.gain.exponentialRampToValueAtTime(0.001, time + 0.016);
-
-      snapOsc.connect(snapGain);
-      snapGain.connect(this.getMasterDestination());
-
-      snapOsc.start(time);
-      snapOsc.stop(time + 0.018);
+      if (this.ctx.state !== "running") {
+        this.ctx.resume().then(trigger).catch(trigger);
+      } else {
+        trigger();
+      }
     } catch (e) {
       console.warn("Audio failed", e);
     }
@@ -1133,7 +1194,9 @@ class SoundManager {
           directAudio.play().catch(() => {
             const fallbackMp3 = new Audio(`${directAudioSrc}.mp3?${patternVer}`);
             fallbackMp3.volume = targetDirectVol;
-            fallbackMp3.play().catch(() => {});
+            fallbackMp3.play().catch(() => {
+              this.synthesizePureBlast(comboCount, linesCount);
+            });
           });
         } catch {
           this.synthesizePureBlast(comboCount, linesCount);
